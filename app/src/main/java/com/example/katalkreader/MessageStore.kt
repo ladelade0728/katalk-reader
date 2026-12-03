@@ -10,7 +10,7 @@ import java.io.File
  */
 object MessageStore {
     private const val FILE_NAME = "messages.jsonl"
-    private const val MAX_MESSAGES = 10000
+    private const val PER_ROOM_MAX = 2000  // 방마다 최근 N개 보관 (상단고정 방은 예외)
 
     private val seen = HashSet<String>()
     private var initialized = false
@@ -50,11 +50,22 @@ object MessageStore {
     fun loadAll(context: Context): List<Message> {
         ensureInit(context)
         val list = loadAllInternal(context)
-        if (list.size <= MAX_MESSAGES) return list
-        // 너무 많이 쌓이면 최근 것만 남기고 파일을 정리한다.
-        val trimmed = list.sortedByDescending { it.time }.take(MAX_MESSAGES).sortedBy { it.time }
-        rewrite(context, trimmed)
-        return trimmed
+        // 방별로 최근 PER_ROOM_MAX개만 보관. 단, 상단고정한 방은 전부 보관(삭제 제외).
+        val pinned = RoomPrefs.pinned(context)
+        var trimmedAny = false
+        val kept = ArrayList<Message>()
+        list.groupBy { it.roomKey }.forEach { (room, msgs) ->
+            if (room in pinned || msgs.size <= PER_ROOM_MAX) {
+                kept.addAll(msgs)
+            } else {
+                kept.addAll(msgs.sortedByDescending { it.time }.take(PER_ROOM_MAX))
+                trimmedAny = true
+            }
+        }
+        if (!trimmedAny) return list
+        val result = kept.sortedBy { it.time }
+        rewrite(context, result)
+        return result
     }
 
     private fun rewrite(context: Context, list: List<Message>) {
