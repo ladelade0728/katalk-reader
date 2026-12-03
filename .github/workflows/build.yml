@@ -10,6 +10,7 @@ permissions:
 
 env:
   ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
+  KEYSTORE_PASS: katalk2026
 
 jobs:
   build:
@@ -24,6 +25,21 @@ jobs:
           distribution: temurin
           java-version: '17'
 
+      - name: Restore signing key (shared across builds)
+        uses: actions/cache@v4
+        with:
+          path: app/katalk.jks
+          key: katalk-signing-key-v1
+
+      - name: Create signing key if missing
+        run: |
+          if [ ! -f app/katalk.jks ]; then
+            keytool -genkeypair -v -keystore app/katalk.jks \
+              -storepass "$KEYSTORE_PASS" -keypass "$KEYSTORE_PASS" \
+              -alias katalk -keyalg RSA -keysize 2048 -validity 10000 \
+              -dname "CN=Katalk Reader, O=Personal, C=KR"
+          fi
+
       - name: Install SDK packages
         run: |
           SDKMGR="$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
@@ -37,7 +53,7 @@ jobs:
         run: gradle wrapper --gradle-version 8.9
 
       - name: Build debug APK
-        run: ./gradlew assembleDebug --no-daemon --stacktrace
+        run: ./gradlew assembleDebug --no-daemon --stacktrace -PversionCode=${{ github.run_number }}
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4

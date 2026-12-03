@@ -4,6 +4,10 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
+val appVersionCode = (project.findProperty("versionCode") as String?)?.toIntOrNull() ?: 1
+val ksFile = file("katalk.jks")
+val ksPass = System.getenv("KEYSTORE_PASS") ?: ""
+
 android {
     namespace = "com.example.katalkreader"
     compileSdk = 34
@@ -12,13 +16,32 @@ android {
         applicationId = "com.example.katalkreader"
         minSdk = 24
         targetSdk = 34
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = appVersionCode
+        versionName = "1.$appVersionCode"
+    }
+
+    if (ksFile.exists() && ksPass.isNotBlank()) {
+        signingConfigs {
+            create("app") {
+                storeFile = ksFile
+                storePassword = ksPass
+                keyAlias = "katalk"
+                keyPassword = ksPass
+            }
+        }
     }
 
     buildTypes {
+        debug {
+            if (ksFile.exists() && ksPass.isNotBlank()) {
+                signingConfig = signingConfigs.getByName("app")
+            }
+        }
         release {
             isMinifyEnabled = false
+            if (ksFile.exists() && ksPass.isNotBlank()) {
+                signingConfig = signingConfigs.getByName("app")
+            }
         }
     }
 
@@ -40,6 +63,7 @@ dependencies {
     implementation("androidx.core:core-ktx:1.13.1")
     implementation("androidx.activity:activity-compose:1.9.2")
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.8.6")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
     implementation(platform("androidx.compose:compose-bom:2024.09.02"))
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.ui:ui-tooling-preview")

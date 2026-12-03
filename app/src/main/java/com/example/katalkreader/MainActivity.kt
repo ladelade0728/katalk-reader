@@ -50,6 +50,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -65,6 +66,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -79,6 +81,8 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import kotlinx.coroutines.launch
+import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -193,6 +197,14 @@ fun RoomListScreen(
     var debugText by remember { mutableStateOf("") }
     var renameTarget by remember { mutableStateOf<RoomSummary?>(null) }
 
+    val scope = rememberCoroutineScope()
+    var showUpdate by remember { mutableStateOf(false) }
+    var updateBusy by remember { mutableStateOf(false) }
+    var updateMsg by remember { mutableStateOf("") }
+    var updateInfo by remember { mutableStateOf<Updater.Info?>(null) }
+    var downloadProgress by remember { mutableStateOf(-1) }
+    var downloadedFile by remember { mutableStateOf<File?>(null) }
+
     val allRooms = messages.groupBy { it.roomKey }.map { (k, msgs) ->
         val last = msgs.maxByOrNull { it.time }
         val name = aliases[k] ?: defaultRoomName(k, msgs)
@@ -240,6 +252,33 @@ fun RoomListScreen(
                                 }
                             )
                             DropdownMenuItem(
+                                text = { Text("업데이트 확인") },
+                                onClick = {
+                                    topMenuOpen = false
+                                    showUpdate = true
+                                    updateBusy = true
+                                    updateMsg = "확인 중…"
+                                    updateInfo = null
+                                    downloadProgress = -1
+                                    downloadedFile = null
+                                    scope.launch {
+                                        val info = Updater.fetchLatest()
+                                        val cur = Updater.currentVersion(context)
+                                        updateBusy = false
+                                        when {
+                                            info == null ->
+                                                updateMsg = "최신 버전 정보를 못 가져왔어요.\n인터넷 연결과 저장소 공개 여부를 확인해주세요."
+                                            info.versionCode > cur -> {
+                                                updateInfo = info
+                                                updateMsg = "새 버전이 있어요!\n현재 $cur → 최신 ${info.versionCode}"
+                                            }
+                                            else ->
+                                                updateMsg = "이미 최신 버전이에요. (버전 $cur)"
+                                        }
+                                    }
+                                }
+                            )
+                            DropdownMenuItem(
                                 text = { Text("기록 전체 삭제") },
                                 onClick = { topMenuOpen = false; showClearConfirm = true }
                             )
@@ -280,6 +319,59 @@ fun RoomListScreen(
                 },
                 title = { Text("기록 전체 삭제") },
                 text = { Text("모아둔 메시지를 모두 지울까요? (고정/숨김/이름 설정은 유지돼요)") }
+            )
+        }
+        if (showUpdate) {
+            AlertDialog(
+                onDismissRequest = { if (!updateBusy) showUpdate = false },
+                title = { Text("업데이트") },
+                text = {
+                    Column {
+                        Text(updateMsg)
+                        if (downloadProgress in 0..100) {
+                            Spacer(Modifier.height(10.dp))
+                            LinearProgressIndicator(
+                                progress = { downloadProgress / 100f },
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            Text("$downloadProgress%")
+                        }
+                    }
+                },
+                confirmButton = {
+                    val info = updateInfo
+                    val file = downloadedFile
+                    when {
+                        file != null -> TextButton(onClick = { Updater.install(context, file) }) {
+                            Text("설치")
+                        }
+                        info != null && !updateBusy -> TextButton(onClick = {
+                            updateBusy = true
+                            downloadProgress = 0
+                            scope.launch {
+                                val f = Updater.download(context, info.apkUrl) { p -> downloadProgress = p }
+                                updateBusy = false
+                                if (f != null) {
+                                    downloadedFile = f
+                                    updateMsg = "다운로드 완료!"
+                                    if (!Updater.install(context, f)) {
+                                        updateMsg = "설치하려면 '이 출처의 앱 설치 허용'을 켜주세요.\n설정을 열었어요. 허용 후 다시 '설치'를 눌러주세요."
+                                    }
+                                } else {
+                                    updateMsg = "다운로드 실패. 다시 시도해주세요."
+                                }
+                            }
+                        }) { Text("다운로드") }
+                        else -> TextButton(onClick = { showUpdate = false }, enabled = !updateBusy) {
+                            Text("닫기")
+                        }
+                    }
+                },
+                dismissButton = {
+                    if (updateInfo != null || downloadedFile != null) {
+                        TextButton(onClick = { showUpdate = false }, enabled = !updateBusy) { Text("닫기") }
+                    }
+                }
             )
         }
         renameTarget?.let { target ->
