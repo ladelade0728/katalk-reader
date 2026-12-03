@@ -38,7 +38,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AlertDialog
@@ -81,7 +80,9 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -122,14 +123,19 @@ fun App() {
     var batteryOk by remember { mutableStateOf(true) }
     var selectedKey by remember { mutableStateOf<String?>(null) }
     var selectedName by remember { mutableStateOf("") }
+    val appScope = rememberCoroutineScope()
 
     fun refresh() {
-        messages = MessageStore.loadAll(context)
-        pinnedSet = RoomPrefs.pinned(context)
-        hiddenSet = RoomPrefs.hidden(context)
-        aliases = RoomPrefs.aliases(context)
-        accessEnabled = isNotificationAccessEnabled(context)
-        batteryOk = isBatteryOptimizationIgnored(context)
+        appScope.launch {
+            // 기록 읽기(무거울 수 있음)는 백그라운드에서
+            val msgs = withContext(Dispatchers.IO) { MessageStore.loadAll(context) }
+            messages = msgs
+            pinnedSet = RoomPrefs.pinned(context)
+            hiddenSet = RoomPrefs.hidden(context)
+            aliases = RoomPrefs.aliases(context)
+            accessEnabled = isNotificationAccessEnabled(context)
+            batteryOk = isBatteryOptimizationIgnored(context)
+        }
     }
 
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -472,13 +478,7 @@ fun RoomRow(
         Column(Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 if (room.pinned) {
-                    Icon(
-                        Icons.Filled.PushPin,
-                        contentDescription = "고정됨",
-                        modifier = Modifier
-                            .height(16.dp)
-                            .padding(end = 4.dp)
-                    )
+                    Text("📌", modifier = Modifier.padding(end = 4.dp))
                 }
                 Text(
                     room.name,

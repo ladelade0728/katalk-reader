@@ -10,6 +10,7 @@ import java.io.File
  */
 object MessageStore {
     private const val FILE_NAME = "messages.jsonl"
+    private const val MAX_MESSAGES = 10000
 
     private val seen = HashSet<String>()
     private var initialized = false
@@ -48,7 +49,30 @@ object MessageStore {
     @Synchronized
     fun loadAll(context: Context): List<Message> {
         ensureInit(context)
-        return loadAllInternal(context)
+        val list = loadAllInternal(context)
+        if (list.size <= MAX_MESSAGES) return list
+        // 너무 많이 쌓이면 최근 것만 남기고 파일을 정리한다.
+        val trimmed = list.sortedByDescending { it.time }.take(MAX_MESSAGES).sortedBy { it.time }
+        rewrite(context, trimmed)
+        return trimmed
+    }
+
+    private fun rewrite(context: Context, list: List<Message>) {
+        val sb = StringBuilder()
+        list.forEach { m ->
+            val obj = JSONObject().apply {
+                put("roomKey", m.roomKey)
+                put("roomName", m.roomName)
+                put("sender", m.sender)
+                put("text", m.text)
+                put("imagePath", m.imagePath)
+                put("time", m.time)
+            }
+            sb.append(obj.toString()).append("\n")
+        }
+        file(context).writeText(sb.toString())
+        seen.clear()
+        list.forEach { seen.add(key(it)) }
     }
 
     private fun loadAllInternal(context: Context): List<Message> {
