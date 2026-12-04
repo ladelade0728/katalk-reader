@@ -10,6 +10,19 @@ import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
+import android.graphics.Bitmap
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items as gridItems
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -530,16 +543,19 @@ fun RoomScreen(
 ) {
     var searchOpen by remember { mutableStateOf(false) }
     var search by remember { mutableStateOf("") }
+    var galleryMode by remember { mutableStateOf(false) }
+    var zoomPath by remember { mutableStateOf<String?>(null) }
 
     val ordered = remember(messages) { messages.sortedBy { it.time } }
     val filtered = if (search.isBlank()) ordered
     else ordered.filter {
         it.text.contains(search, ignoreCase = true) || it.sender.contains(search, ignoreCase = true)
     }
+    val images = remember(ordered) { ordered.filter { it.imagePath.isNotBlank() }.asReversed() }
 
     val listState = rememberLazyListState()
-    LaunchedEffect(ordered.size, searchOpen) {
-        if (search.isBlank() && ordered.isNotEmpty()) {
+    LaunchedEffect(ordered.size, searchOpen, galleryMode) {
+        if (!galleryMode && search.isBlank() && ordered.isNotEmpty()) {
             listState.scrollToItem(ordered.size - 1)
         }
     }
@@ -554,14 +570,19 @@ fun RoomScreen(
                     }
                 },
                 actions = {
-                    IconButton(onClick = {
-                        searchOpen = !searchOpen
-                        if (!searchOpen) search = ""
-                    }) {
-                        Icon(
-                            if (searchOpen) Icons.Filled.Close else Icons.Filled.Search,
-                            contentDescription = "검색"
-                        )
+                    IconButton(onClick = { galleryMode = !galleryMode }) {
+                        Text(if (galleryMode) "💬" else "🖼️")
+                    }
+                    if (!galleryMode) {
+                        IconButton(onClick = {
+                            searchOpen = !searchOpen
+                            if (!searchOpen) search = ""
+                        }) {
+                            Icon(
+                                if (searchOpen) Icons.Filled.Close else Icons.Filled.Search,
+                                contentDescription = "검색"
+                            )
+                        }
                     }
                 }
             )
@@ -572,33 +593,123 @@ fun RoomScreen(
                 .padding(padding)
                 .fillMaxSize()
         ) {
-            if (searchOpen) {
-                OutlinedTextField(
-                    value = search,
-                    onValueChange = { search = it },
-                    label = { Text("이 방에서 검색") },
-                    singleLine = true,
+            when {
+                galleryMode -> {
+                    if (images.isEmpty()) {
+                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            Text("이 방에 사진이 없어요.")
+                        }
+                    } else {
+                        LazyVerticalGrid(
+                            columns = GridCells.Fixed(3),
+                            modifier = Modifier.fillMaxSize()
+                        ) {
+                            gridItems(images) { m ->
+                                val thumb = rememberImage(m.imagePath, 320)
+                                Box(
+                                    Modifier
+                                        .aspectRatio(1f)
+                                        .padding(2.dp)
+                                        .clickable { zoomPath = m.imagePath }
+                                ) {
+                                    if (thumb != null) {
+                                        Image(
+                                            bitmap = thumb,
+                                            contentDescription = null,
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier.fillMaxSize()
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                else -> {
+                    if (searchOpen) {
+                        OutlinedTextField(
+                            value = search,
+                            onValueChange = { search = it },
+                            label = { Text("이 방에서 검색") },
+                            singleLine = true,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(12.dp)
+                        )
+                    }
+                    if (filtered.isEmpty()) {
+                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            Text(if (search.isBlank()) "메시지가 없어요." else "검색 결과가 없어요.")
+                        }
+                    } else {
+                        LazyColumn(state = listState, modifier = Modifier.fillMaxSize()) {
+                            items(filtered) { m ->
+                                MessageBubble(m, onImageClick = { zoomPath = it })
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    zoomPath?.let { path ->
+        ZoomImageDialog(path) { zoomPath = null }
+    }
+}
+
+@Composable
+fun ZoomImageDialog(path: String, onDismiss: () -> Unit) {
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        val bmp = rememberImage(path, 1600)
+        var scale by remember { mutableStateOf(1f) }
+        var offset by remember { mutableStateOf(Offset.Zero) }
+        Box(
+            Modifier
+                .fillMaxSize()
+                .background(Color.Black)
+        ) {
+            if (bmp != null) {
+                Image(
+                    bitmap = bmp,
+                    contentDescription = null,
+                    contentScale = ContentScale.Fit,
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(12.dp)
+                        .fillMaxSize()
+                        .pointerInput(Unit) {
+                            detectTapGestures(onTap = { onDismiss() })
+                        }
+                        .pointerInput(Unit) {
+                            detectTransformGestures { _, pan, zoom, _ ->
+                                scale = (scale * zoom).coerceIn(1f, 5f)
+                                offset = if (scale <= 1f) Offset.Zero else offset + pan
+                            }
+                        }
+                        .graphicsLayer {
+                            scaleX = scale
+                            scaleY = scale
+                            translationX = offset.x
+                            translationY = offset.y
+                        }
                 )
             }
-
-            if (filtered.isEmpty()) {
-                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Text(if (search.isBlank()) "메시지가 없어요." else "검색 결과가 없어요.")
-                }
-            } else {
-                LazyColumn(state = listState, modifier = Modifier.fillMaxSize()) {
-                    items(filtered) { m -> MessageBubble(m) }
-                }
-            }
+            Text(
+                "탭하면 닫기 · 두 손가락으로 확대",
+                color = Color.White,
+                style = MaterialTheme.typography.labelSmall,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(16.dp)
+            )
         }
     }
 }
 
 @Composable
-fun MessageBubble(m: Message) {
+fun MessageBubble(m: Message, onImageClick: (String) -> Unit) {
     Row(
         Modifier
             .fillMaxWidth()
@@ -615,12 +726,14 @@ fun MessageBubble(m: Message) {
             )
             Spacer(Modifier.height(3.dp))
             Row(verticalAlignment = Alignment.Bottom) {
-                val emoticon = loadImage(m.imagePath)
+                val emoticon = rememberImage(m.imagePath, 480)
                 if (emoticon != null) {
                     Image(
                         bitmap = emoticon,
-                        contentDescription = "이모티콘",
-                        modifier = Modifier.size(120.dp)
+                        contentDescription = "이미지",
+                        modifier = Modifier
+                            .size(140.dp)
+                            .clickable { onImageClick(m.imagePath) }
                     )
                 } else {
                     Surface(
@@ -676,9 +789,22 @@ fun Avatar(sender: String, size: Dp) {
 }
 
 @Composable
-private fun loadImage(path: String) = remember(path) {
-    if (path.isBlank()) null
-    else runCatching { BitmapFactory.decodeFile(path)?.asImageBitmap() }.getOrNull()
+private fun rememberImage(path: String, reqPx: Int) = remember(path, reqPx) {
+    decodeSampled(path, reqPx)?.asImageBitmap()
+}
+
+/** 큰 사진도 메모리 터지지 않게 요청 크기에 맞춰 축소 디코딩한다. */
+private fun decodeSampled(path: String, reqPx: Int): Bitmap? {
+    if (path.isBlank()) return null
+    return runCatching {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(path, bounds)
+        val maxDim = maxOf(bounds.outWidth, bounds.outHeight).coerceAtLeast(1)
+        var sample = 1
+        while (maxDim / sample > reqPx) sample *= 2
+        val opts = BitmapFactory.Options().apply { inSampleSize = sample }
+        BitmapFactory.decodeFile(path, opts)
+    }.getOrNull()
 }
 
 @Composable
